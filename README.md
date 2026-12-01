@@ -1,21 +1,30 @@
-# PM3 Bridge
+# USB Bridge
 
-Android app that exports an OTG-attached **Proxmark3** from a **non-rooted**
-phone over [usbwire](https://github.com/revesis) (a QUIC USB/IP transport), so a
-Linux box on the LAN attaches it via `vhci` as `/dev/ttyACM0` and drives it with
-the normal `proxmark3` client. No root and no pm3 client on the phone.
+Android app that exports **any** OTG-attached USB device (directly or behind a
+hub) from a **non-rooted** phone over [usbwire](https://github.com/revesis) (a
+QUIC USB/IP transport), so a Linux box on the LAN attaches it via `vhci` and the
+remote kernel loads whatever driver matches it (`cdc-acm` → `/dev/ttyACM0`,
+`usbhid` → a mouse/keyboard, `usb-storage` → a disk, ...). No root on the phone.
+
+Open the app, tap **Refresh device list**, pick the device you want, allow USB,
+and it is exported. A Proxmark3 is just one example device; the picker lists
+everything the phone can see. (Isochronous devices — most webcams/USB audio —
+won't work over usbip; interrupt/bulk/control devices do.)
 
 ## How it works
 
 ```
-proxmark3  ->  /dev/ttyACM0  ->  cdc-acm  ->  vhci  ->  usbwire-client (QUIC)
-   -> WiFi ->  phone usbwire-server  ->  UsbManager fd  ->  Proxmark3 (USB-OTG)
+remote app  ->  kernel driver  ->  vhci  ->  usbwire-client (QUIC)
+   -> WiFi ->  phone usbwire-server  ->  UsbManager fd  ->  USB device (OTG/hub)
 ```
 
-The app opens the PM3 with the Android USB Host API (`UsbManager`, no root), gets
-its usbdevfs fd from `UsbDeviceConnection.getFileDescriptor()`, and runs the
-usbwire server **in-process** via JNI (`Native.startServer(fd, stateDir, listen)`),
-which exports that one device with `usbwire-server --from-fd`.
+The app lists `UsbManager.getDeviceList()` and, for the device you tap, opens it
+with the Android USB Host API (`UsbManager`, no root), gets its usbdevfs fd from
+`UsbDeviceConnection.getFileDescriptor()`, writes that device's `vid:pid` into
+`export` in `config.json`, and runs the usbwire server **in-process** via JNI
+(`Native.startServer(fd, stateDir, listen)`), which exports it with
+`usbwire-server --from-fd`. One device at a time (the native entry point takes a
+single fd); restart the app to switch devices.
 
 ## Build
 
@@ -47,17 +56,23 @@ Rebuild and recommit it when the usbwire server changes.
 
 ## Use
 
-1. Phone: plug in the PM3 via OTG, open **PM3 Bridge**, allow USB. It shows
-   `listening on 0.0.0.0:7443` and `opened 9ac4:4b8f fd=...`.
-2. On a Linux box that can route to the phone (with usbip + cdc-acm):
+1. Phone: plug the device in via OTG (a powered hub works, and hub-downstream
+   devices are listed too), open **USB Bridge**, tap **Refresh device list**,
+   tap the device you want, and allow USB. It shows `listening on 0.0.0.0:7443`
+   and `opened <vid>:<pid> fd=...`.
+2. On a Linux box that can route to the phone (with `usbip` loaded), attach the
+   same `vid:pid` the app reported — here the Iceman/clone PM3 as an example:
    ```
    usbwire-client serve --server <phone-ip>:7443 --dev 9ac4:4b8f \
        --attach --trust-server --no-early-ack --no-push
-   proxmark3 /dev/ttyACM0 -c "hw status"
+   # cdc device -> proxmark3 /dev/ttyACM0 -c "hw status"
+   # hid device -> shows up under /dev/input, storage -> a new /dev/sd*, etc.
    ```
 
-VID/PID `9ac4:4b8f` is the Iceman/clone PM3; adjust in `MainActivity.java` and
-`res/xml/device_filter.xml` for other devices.
+The device picker handles any device at runtime — no code change needed. The
+`<usb-device>` entries in `res/xml/device_filter.xml` only control the optional
+*auto-launch on plug-in*; add your own VID/PID there to have a specific dongle
+open the app automatically.
 
 ## License
 

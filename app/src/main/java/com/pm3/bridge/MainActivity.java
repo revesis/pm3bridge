@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Typeface;
+import android.hardware.usb.UsbConstants;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbDeviceConnection;
 import android.hardware.usb.UsbManager;
@@ -16,6 +17,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -28,24 +30,28 @@ import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Opens the Proxmark3 over USB host (no root), then runs the embedded usbwire
- * QUIC server in-process over its fd. A usbwire client on the LAN (e.g. box92)
- * attaches it via vhci as /dev/ttyACM0 and drives it with the normal pm3 client.
+ * Generic USB bridge: lists every USB device attached to the phone (directly or
+ * behind an OTG hub), lets the user pick one, opens it with the Android USB Host
+ * API (no root), and runs the embedded usbwire QUIC server in-process over its
+ * fd. A usbwire client on the LAN attaches the chosen device via vhci and the
+ * remote kernel loads whatever driver matches it (cdc-acm, usbhid, usb-storage,
+ * ...).
  */
 public class MainActivity extends Activity {
 
-    static final int PM3_VID = 0x9ac4;   // Iceman / clone
-    static final int PM3_PID = 0x4b8f;
     static final String LISTEN = "0.0.0.0:7443";
     static final String ACTION_PERM = "com.pm3.bridge.USB_PERMISSION";
 
     private UsbManager usb;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private TextView logView;
+    private TextView header;
     private ScrollView scroll;
+    private LinearLayout deviceList;
     private File stateDir;
     private volatile boolean started = false;
     private UsbDeviceConnection conn;   // must stay open while the server runs
+    private String exportedKey = null;  // vid:pid of the device being exported
     private long logPos = 0;
 
     private final BroadcastReceiver permReceiver = new BroadcastReceiver() {
@@ -55,6 +61,17 @@ public class MainActivity extends Activity {
             boolean granted = i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
             if (granted && dev != null) openAndStart(dev);
             else append("USB permission denied");
+        }
+    };
+
+    // Refresh the on-screen device list when something is plugged/unplugged.
+    private final BroadcastReceiver hotplugReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            String a = i.getAction();
+            if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(a)
+                    || UsbManager.ACTION_USB_DEVICE_DETACHED.equals(a)) {
+                buildDeviceList();
+            }
         }
     };
 
@@ -70,34 +87,43 @@ public class MainActivity extends Activity {
         int pad = (int) (12 * getResources().getDisplayMetrics().density);
         root.setPadding(pad, pad, pad, pad);
 
-        Button btn = new Button(this);
-        btn.setText("Connect PM3 & start bridge");
-        btn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { connect(); }
-        });
-        root.addView(btn);
+        header = new TextView(this);
+        header.setText("USB Bridge  —  listening on " + LISTEN
+                + "\nPick a device below to export it over usbwire.");
+        root.addView(header);
 
-        TextView info = new TextView(this);
-        info.setText("listen " + LISTEN + "   export 9ac4:* / 1050:*\n"
-                + "then on box92:  usbwire-client attach ...  ->  /dev/ttyACM0");
-        root.addView(info);
+        Button refresh = new Button(this);
+        refresh.setText("Refresh device list");
+        refresh.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { buildDeviceList(); }
+        });
+        root.addView(refresh);
+
+        deviceList = new LinearLayout(this);
+        deviceList.setOrientation(LinearLayout.VERTICAL);
+        root.addView(deviceList);
 
         scroll = new ScrollView(this);
         logView = new TextView(this);
         logView.setTextSize(11);
         logView.setTypeface(Typeface.MONOSPACE);
         scroll.addView(logView);
-        root.addView(scroll);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         setContentView(root);
 
-        IntentFilter f = new IntentFilter(ACTION_PERM);
+        IntentFilter pf = new IntentFilter(ACTION_PERM);
         if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(permReceiver, f, Context.RECEIVER_NOT_EXPORTED);
+            registerReceiver(permReceiver, pf, Context.RECEIVER_NOT_EXPORTED);
         } else {
-            registerReceiver(permReceiver, f);
+            registerReceiver(permReceiver, pf);
         }
+        IntentFilter hf = new IntentFilter(UsbManager.ACTION_USB_DEVICE_ATTACHED);
+        hf.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
+        registerReceiver(hotplugReceiver, hf);
 
         append("Ready. abi=" + Build.SUPPORTED_ABIS[0] + " sdk=" + Build.VERSION.SDK_INT);
+        buildDeviceList();
 
         // Launched by USB_DEVICE_ATTACHED? That device is already permitted.
         UsbDevice attached = getIntent().getParcelableExtra(UsbManager.EXTRA_DEVICE);
@@ -110,12 +136,69 @@ public class MainActivity extends Activity {
         if (attached != null) openAndStart(attached);
     }
 
-    private void connect() {
-        UsbDevice dev = findPm3();
-        if (dev == null) {
-            append("PM3 not found (vid 9ac4 pid 4b8f). Plug it in via OTG.");
+    /** Rebuild the tappable list of currently attached USB devices. */
+    private void buildDeviceList() {
+        deviceList.removeAllViews();
+        java.util.Collection<UsbDevice> devs = usb.getDeviceList().values();
+        if (devs.isEmpty()) {
+            TextView t = new TextView(this);
+            t.setText("No USB devices. Plug one in (via OTG / hub).");
+            deviceList.addView(t);
             return;
         }
+        for (final UsbDevice d : devs) {
+            Button btn = new Button(this);
+            btn.setAllCaps(false);
+            btn.setText(describe(d));
+            btn.setEnabled(!started);
+            btn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { select(d); }
+            });
+            deviceList.addView(btn);
+        }
+    }
+
+    private String describe(UsbDevice d) {
+        String key = String.format("%04x:%04x", d.getVendorId(), d.getProductId());
+        StringBuilder s = new StringBuilder(key);
+        String name = null;
+        if (Build.VERSION.SDK_INT >= 21) {
+            name = d.getProductName();
+            if (name == null) name = d.getManufacturerName();
+        }
+        if (name != null && !name.isEmpty()) s.append("  ").append(name);
+        s.append("  [").append(classStr(d.getDeviceClass()));
+        // Device class 0 = "per interface"; show the first interface's class.
+        if (d.getDeviceClass() == 0 && d.getInterfaceCount() > 0) {
+            s.append("/").append(classStr(d.getInterface(0).getInterfaceClass()));
+        }
+        s.append("]");
+        if (key.equals(exportedKey)) s.append("  ← exporting");
+        return s.toString();
+    }
+
+    private static String classStr(int cls) {
+        switch (cls) {
+            case UsbConstants.USB_CLASS_PER_INTERFACE: return "per-iface";
+            case UsbConstants.USB_CLASS_AUDIO:         return "audio";
+            case UsbConstants.USB_CLASS_COMM:          return "cdc";
+            case UsbConstants.USB_CLASS_HID:           return "hid";
+            case UsbConstants.USB_CLASS_PHYSICA:       return "phys";
+            case UsbConstants.USB_CLASS_STILL_IMAGE:   return "image";
+            case UsbConstants.USB_CLASS_PRINTER:       return "printer";
+            case UsbConstants.USB_CLASS_MASS_STORAGE:  return "storage";
+            case UsbConstants.USB_CLASS_HUB:           return "hub";
+            case UsbConstants.USB_CLASS_CDC_DATA:      return "cdc-data";
+            case UsbConstants.USB_CLASS_CSCID:         return "smartcard";
+            case UsbConstants.USB_CLASS_CONTENT_SEC:   return "content-sec";
+            case UsbConstants.USB_CLASS_VIDEO:         return "video";
+            case UsbConstants.USB_CLASS_VENDOR_SPEC:   return "vendor";
+            default: return "0x" + Integer.toHexString(cls);
+        }
+    }
+
+    private void select(UsbDevice dev) {
+        if (started) { append("bridge already running; restart app to switch device"); return; }
         if (usb.hasPermission(dev)) {
             openAndStart(dev);
         } else {
@@ -123,15 +206,9 @@ public class MainActivity extends Activity {
             Intent i = new Intent(ACTION_PERM).setPackage(getPackageName());
             PendingIntent pi = PendingIntent.getBroadcast(this, 0, i, flags);
             usb.requestPermission(dev, pi);
-            append("Requesting USB permission...");
+            append("Requesting USB permission for "
+                    + String.format("%04x:%04x", dev.getVendorId(), dev.getProductId()) + " ...");
         }
-    }
-
-    private UsbDevice findPm3() {
-        for (UsbDevice d : usb.getDeviceList().values()) {
-            if (d.getVendorId() == PM3_VID && d.getProductId() == PM3_PID) return d;
-        }
-        return null;
     }
 
     private synchronized void openAndStart(UsbDevice dev) {
@@ -140,31 +217,35 @@ public class MainActivity extends Activity {
         if (c == null) { append("openDevice() failed"); return; }
         conn = c;
         final int fd = c.getFileDescriptor();
-        append("opened " + String.format("%04x:%04x", dev.getVendorId(), dev.getProductId())
-                + "  fd=" + fd);
+        final String key = String.format("%04x:%04x", dev.getVendorId(), dev.getProductId());
+        append("opened " + key + "  fd=" + fd);
         try {
-            writeConfig();
+            writeConfig(key);
         } catch (IOException e) {
             append("writing config.json failed: " + e);
             return;
         }
         started = true;
+        exportedKey = key;
+        buildDeviceList();
         final String sd = stateDir.getAbsolutePath();
         new Thread(new Runnable() {
             @Override public void run() {
-                append("usbwire server starting (in-process)...");
+                append("usbwire server starting (in-process), exporting " + key + " ...");
                 int rc = Native.startServer(fd, sd, LISTEN);
                 append("usbwire server exited rc=" + rc);
                 started = false;
+                exportedKey = null;
+                ui.post(new Runnable() { @Override public void run() { buildDeviceList(); } });
             }
         }, "usbwire").start();
         tailLog();
     }
 
-    private void writeConfig() throws IOException {
+    private void writeConfig(String exportKey) throws IOException {
         String json = "{\n"
                 + "  \"listen\": \"" + LISTEN + "\",\n"
-                + "  \"export\": [\"9ac4:*\", \"1050:*\"],\n"
+                + "  \"export\": [\"" + exportKey + "\"],\n"
                 + "  \"restore_on_release\": false,\n"
                 + "  \"restore_delay_secs\": 5,\n"
                 + "  \"trusted_subnets\": [\"192.168.0.0/16\", \"10.0.0.0/8\", \"172.16.0.0/12\"]\n"
@@ -215,5 +296,6 @@ public class MainActivity extends Activity {
     @Override protected void onDestroy() {
         super.onDestroy();
         try { unregisterReceiver(permReceiver); } catch (Exception ignored) {}
+        try { unregisterReceiver(hotplugReceiver); } catch (Exception ignored) {}
     }
 }

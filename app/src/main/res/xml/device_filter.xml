@@ -1,7 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  This filter only controls the convenience "auto-launch on plug-in" behaviour
+  (and the auto-granted permission that comes with it). Android has no wildcard
+  here, so only devices listed below launch the app automatically; every other
+  device is still fully usable via the in-app device picker (Refresh + tap).
+
+  Add your own <usb-device vendor-id=".." product-id=".."/> lines (decimal) to
+  auto-launch for a specific dongle. Class-level matches also work, e.g.
+  <usb-device class="2"/> for CDC. Examples kept below.
+-->
 <resources>
     <!-- Iceman/clone Proxmark3: VID 0x9ac4 (39620), PID 0x4b8f (19343) -->
     <usb-device vendor-id="39620" product-id="19343" />
-    <!-- Genuine Proxmark3 RDV4: VID 0x9ac4 already covers Iceman; also 0x2d2d -->
+    <!-- Genuine Proxmark3 RDV4 -->
     <usb-device vendor-id="11565" product-id="1031" />
 </resources>
