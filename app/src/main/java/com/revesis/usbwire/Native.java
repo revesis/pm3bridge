@@ -1,4 +1,4 @@
-package com.pm3.bridge;
+package com.revesis.usbwire;
 
 /** JNI bridge to the embedded usbwire server (libusbwire_server.so). */
 public final class Native {

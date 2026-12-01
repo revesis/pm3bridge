@@ -1,4 +1,4 @@
-package com.pm3.bridge;
+package com.revesis.usbwire;
 
 import android.app.Activity;
 import android.app.PendingIntent;
@@ -40,7 +40,7 @@ import java.nio.charset.StandardCharsets;
 public class MainActivity extends Activity {
 
     static final String LISTEN = "0.0.0.0:7443";
-    static final String ACTION_PERM = "com.pm3.bridge.USB_PERMISSION";
+    static final String ACTION_PERM = "com.revesis.usbwire.USB_PERMISSION";
 
     private UsbManager usb;
     private final Handler ui = new Handler(Looper.getMainLooper());

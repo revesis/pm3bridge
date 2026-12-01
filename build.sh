@@ -16,7 +16,7 @@ if [ -z "${ENGINE}" ]; then
   else echo "need podman or docker (or set CONTAINER_ENGINE)"; exit 1; fi
 fi
 
-IMAGE=pm3bridge-build:latest
+IMAGE=usbwire-android-build:latest
 GRADLE_ARGS=("${@:-assembleDebug}")
 
 echo ">> engine: ${ENGINE}"
@@ -26,7 +26,7 @@ echo ">> building image ${IMAGE} (first run pulls the SDK; later runs are cached
 echo ">> gradle ${GRADLE_ARGS[*]}"
 "${ENGINE}" run --rm \
   -v "${PWD}:/workspace" -w /workspace \
-  -v pm3bridge-gradle-cache:/root/.gradle \
+  -v usbwire-android-gradle-cache:/root/.gradle \
   "${IMAGE}" \
   gradle --no-daemon "${GRADLE_ARGS[@]}"
 
