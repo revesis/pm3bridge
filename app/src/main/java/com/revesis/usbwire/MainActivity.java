@@ -23,6 +23,8 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import org.usbwire.Native;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;

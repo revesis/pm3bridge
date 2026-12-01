@@ -26,6 +26,14 @@ with the Android USB Host API (`UsbManager`, no root), gets its usbdevfs fd from
 `usbwire-server --from-fd`. One device at a time (the native entry point takes a
 single fd); restart the app to switch devices.
 
+The JNI method is `org.usbwire.Native.startServer`, bound at load time by the
+lib's `JNI_OnLoad` via `RegisterNatives` (no mangled `Java_*` export). That
+class name is the only Java name baked into `libusbwire_server.so`, so it lives
+in a stable, library-owned package: the app's `applicationId` and its own
+classes (`com.revesis.usbwire.*`) can be renamed freely without rebuilding the
+native lib. Don't move or rename `org.usbwire.Native` without matching
+`crates/server/src/jni.rs` in the usbwire tree.
+
 ## Build
 
 Requires Android SDK (API 34, build-tools 34) and the prebuilt native lib.
