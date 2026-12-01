@@ -1,15 +1,21 @@
-# USB Bridge
+# usbwire-android
 
-Android app that exports **any** OTG-attached USB device (directly or behind a
-hub) from a **non-rooted** phone over [usbwire](https://github.com/revesis) (a
-QUIC USB/IP transport), so a Linux box on the LAN attaches it via `vhci` and the
-remote kernel loads whatever driver matches it (`cdc-acm` → `/dev/ttyACM0`,
-`usbhid` → a mouse/keyboard, `usb-storage` → a disk, ...). No root on the phone.
+Android app (shown as **USB Bridge**) that exports **any** OTG-attached USB
+device (directly or behind a hub) from a **non-rooted** phone over
+[usbwire](https://github.com/revesis/usbwire) (a QUIC USB/IP transport), so a
+Linux box on the LAN attaches it via `vhci` and the remote kernel loads whatever
+driver matches it (`cdc-acm` → `/dev/ttyACM0`, `usbhid` → a mouse/keyboard,
+`usb-storage` → a disk, ...). No root on the phone.
 
 Open the app, tap **Refresh device list**, pick the device you want, allow USB,
 and it is exported. A Proxmark3 is just one example device; the picker lists
 everything the phone can see. (Isochronous devices — most webcams/USB audio —
 won't work over usbip; interrupt/bulk/control devices do.)
+
+> Package `com.revesis.usbwire` (`versionName` 1.2). Formerly `pm3bridge` /
+> `com.pm3.bridge` — a Proxmark3-only bridge; now device-agnostic. The new
+> `applicationId` installs as a fresh app (no in-place upgrade from a
+> `com.pm3.bridge` build).
 
 ## How it works
 
