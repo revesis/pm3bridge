@@ -79,14 +79,44 @@ Rebuild and recommit it when the usbwire server changes.
    ```
    usbwire-client serve --server <phone-ip>:7443 --dev 9ac4:4b8f \
        --attach --trust-server --no-early-ack --no-push
-   # cdc device -> proxmark3 /dev/ttyACM0 -c "hw status"
-   # hid device -> shows up under /dev/input, storage -> a new /dev/sd*, etc.
+   # cdc device     -> proxmark3 /dev/ttyACM0 -c "hw status"
+   # mass storage   -> a new /dev/sd*, then mount it
+   # usb-ethernet   -> a new network interface
    ```
 
 The device picker handles any device at runtime — no code change needed. The
 `<usb-device>` entries in `res/xml/device_filter.xml` only control the optional
 *auto-launch on plug-in*; add your own VID/PID there to have a specific dongle
 open the app automatically.
+
+## Limitations
+
+Two classes of device cannot be bridged, and neither is fixable in this app:
+
+**USB HID input devices (mouse, keyboard, and their wireless receivers) — not
+on a non-rooted phone.** Stock Android (Samsung especially) does not expose HID
+input devices to the USB Host API at all: the kernel input stack claims them on
+plug-in and they never appear in `UsbManager.getDeviceList()`, so the app cannot
+see or open them. This is a deliberate anti-"BadUSB" measure, not a bug here.
+
+> Measured on a Samsung SM-S9420 (Android): an ELECOM Bridge G1000 receiver
+> (`056e:01a9`, a composite HID — 2 mouse + 2 keyboard interfaces) was live in
+> the kernel (`/dev/input/event11..18`, "physical keyboard connected"), yet
+> `dumpsys usb` host_manager had **no** record of it — while a mass-storage
+> stick (`090c:1000`) and a USB-Ethernet adapter (`0b95:1790`) on the same port
+> *were* registered and exportable. Exporting HID would need **root** (open the
+> raw `/dev/bus/usb/...` node and `USBDEVFS_DISCONNECT` the kernel driver
+> yourself), which this non-root design cannot do.
+
+**Isochronous devices (most webcams and USB audio) — not over usbip.** usbip
+(and thus usbwire) does not carry isochronous transfers, so these either fail to
+start or stream unusably. Interrupt, bulk and control transfers are fine.
+
+**What does work:** anything the Android system does not itself claim and that
+uses interrupt/bulk/control transfers — USB mass storage, CDC/serial (e.g.
+Proxmark3), USB-Ethernet, card readers, and most vendor-specific dongles. These
+enumerate on the remote host via `vhci` and are driven as if locally attached
+(verified: a flash drive exported from the phone mounts as a local `vfat` disk).
 
 ## License
 
